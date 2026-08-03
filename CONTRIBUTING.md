@@ -92,6 +92,56 @@ npm run lint
 npm run audit:all
 ```
 
+#### E2E Testing Guidelines
+
+SahiDawa uses Playwright for end-to-end (E2E) testing. E2E tests verify that critical user workflows function correctly in a real browser environment.
+
+**Running E2E Tests:**
+
+```bash
+# Navigate to web app
+cd apps/web
+
+# Install Playwright browsers (one-time setup)
+npx playwright install --with-deps chromium
+
+# Run E2E tests
+npx playwright test
+
+# Run specific E2E test file
+npx playwright test tests/e2e/smoke.spec.ts
+
+# Run E2E tests with UI
+npx playwright test --ui
+
+# View test report
+npx playwright show-report
+```
+
+**E2E Test Structure:**
+
+| File | Purpose |
+|------|---------|
+| `tests/e2e/smoke.spec.ts` | Core page smoke tests |
+| `tests/e2e/offline.spec.ts` | PWA offline functionality tests |
+| `tests/e2e/expiry-tracker.spec.ts` | Expiry tracker feature tests |
+| `tests/e2e/medicine-search.spec.ts` | Medicine search and navigation tests |
+
+**E2E Test Requirements:**
+
+1. Tests must be independent and able to run in parallel
+2. Use realistic test data (not hardcoded production IDs)
+3. Include proper timeouts for async operations
+4. Clean up test data in `afterEach` or `afterAll` hooks
+5. Avoid testing third-party external services directly
+6. Use `test.skip` sparingly and document why a test is skipped
+
+**CI Integration:**
+
+E2E tests run automatically on:
+- Pull requests to `main` branch
+- See `.github/workflows/e2e-tests.yml`
+
 #### Security Dependency Audits
 
 SahiDawa runs security dependency vulnerability audits before every git push to keep our packages safe.
