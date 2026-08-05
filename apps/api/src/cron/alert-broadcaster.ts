@@ -12,6 +12,8 @@ const NOTIFICATION_CHUNK_SIZE = 50;
 const LOCK_KEY = "alert-broadcaster:lock";
 const LOCK_TTL_MS = 25_000; // slightly under the 30-second interval
 const LOCK_VALUE = `${process.env.HOSTNAME ?? "api"}:${process.pid}`;
+// Rate limiting: delay between batches to avoid API exhaustion
+const BATCH_DELAY_MS = 100; // 100ms delay between subscriber batches
 
 export const broadcastConfig = {
     MARK_BROADCASTED_CHUNK_SIZE: 500,
@@ -304,6 +306,8 @@ export async function broadcastDistrictAlerts(): Promise<void> {
                 } else {
                     from += PAGE_SIZE;
                     to += PAGE_SIZE;
+                    // Rate limiting: delay between pages to avoid API exhaustion
+                    await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
                 }
             }
 
@@ -395,6 +399,8 @@ export async function broadcastDrugAlerts(): Promise<void> {
                 } else {
                     from += PAGE_SIZE;
                     to += PAGE_SIZE;
+                    // Rate limiting: delay between pages to avoid API exhaustion
+                    await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
                 }
             }
         }
