@@ -183,11 +183,13 @@ function isErrorWithStatus(error: unknown): error is ErrorWithStatus {
     );
 }
 
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
-    while (true) {
+async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3, baseDelayMs = 200): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
             return await fn();
         } catch (error: unknown) {
+            lastError = error;
             const status = isErrorWithStatus(error) ? error.status : undefined;
             // 429 (Quota Exceeded) or 503 (Overloaded) means Gemini cannot serve
             // the request right now. Retrying wastes our Groq fallback budget.
@@ -195,9 +197,17 @@ async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
             if (status === 429 || status === 503) {
                 throw error;
             }
+            // Only retry if we have attempts left
+            if (attempt < maxRetries) {
+                // Exponential backoff: 200ms, 400ms, 800ms
+                const delay = baseDelayMs * Math.pow(2, attempt);
+                await new Promise((resolve) => setTimeout(resolve, delay));
+                continue;
+            }
             throw error;
         }
     }
+    throw lastError;
 }
 
 function buildVoiceTriagePrompt(transcript: string, responseLanguage: string) {
