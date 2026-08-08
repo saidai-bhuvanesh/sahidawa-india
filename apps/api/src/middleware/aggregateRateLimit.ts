@@ -15,6 +15,24 @@ import { redisClient } from "../utils/redis";
 import { GLOBAL_AGGREGATE } from "../config/rateLimitConfig";
 import logger from "../utils/logger";
 
+/**
+ * Extracts a trusted client IP address from the request.
+ * Uses the same logic as the rate limit middleware to ensure consistency.
+ * See apps/api/src/middleware/rateLimit.ts for the full security rationale.
+ */
+function getClientIP(req: Request): string {
+    const trustProxy = process.env.TRUST_PROXY === "true";
+
+    if (trustProxy) {
+        const forwarded = req.headers["x-forwarded-for"];
+        if (typeof forwarded === "string" && forwarded.trim()) {
+            return forwarded.split(",")[0].trim();
+        }
+    }
+
+    return req.socket.remoteAddress || "unknown";
+}
+
 // ── Lua: atomic increment + check ────────────────────────────────────────────
 const LUA_AGGREGATE_CHECK = `
 local key     = KEYS[1]
@@ -58,8 +76,8 @@ export async function aggregateRateLimit(
 ): Promise<void> {
     if (process.env.NODE_ENV === "test") return next();
 
-    const ip = req.ip ?? "unknown";
-    const key = `${GLOBAL_AGGREGATE.prefix}:${ip}`;
+    const ip = getClientIP(req);
+    const key = `${GLOBAL_AGGREGATE.prefix}:${ip.replace(/:/g, "_")}`;
     const { windowMs, maxRequests } = GLOBAL_AGGREGATE;
 
     let allowed: boolean;

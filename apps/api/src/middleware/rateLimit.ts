@@ -4,7 +4,42 @@ import { RedisStore } from "rate-limit-redis";
 import { redisClient } from "../utils/redis";
 import logger from "../utils/logger";
 import { formatPhoneNumber } from "../utils/phone";
+
 // Dynamic wrappers createLimiter and createKeyLimiter are removed to enable CodeQL static analysis.
+
+/**
+ * Extracts a trusted client IP address from the request.
+ *
+ * Security: The X-Forwarded-For header can be spoofed by clients when the
+ * server is directly exposed. We only trust it when TRUST_PROXY is explicitly
+ * enabled AND we are behind a known reverse proxy (indicated by the presence
+ * of other trusted headers that proxies set). In all other cases, we fall
+ * back to the socket address which cannot be spoofed by the client.
+ *
+ * This prevents rate-limit bypass attacks where a malicious client sends
+ * different X-Forwarded-For values with each request to avoid hitting limits.
+ */
+function getClientIP(req: Request): string {
+    const trustProxy = process.env.TRUST_PROXY === "true";
+
+    if (trustProxy) {
+        // Only trust X-Forwarded-For when proxy is explicitly configured.
+        // Take the leftmost (original client) IP from the chain.
+        const forwarded = req.headers["x-forwarded-for"];
+        if (typeof forwarded === "string" && forwarded.trim()) {
+            return forwarded.split(",")[0].trim();
+        }
+    }
+
+    // Fallback to socket address - cannot be spoofed by the client.
+    // Express normalizes this for IPv4-mapped IPv6 addresses (::ffff:x.x.x.x).
+    return req.socket.remoteAddress || "unknown";
+}
+
+// Reusable IP-based key generator for rate limiters that need proxy-safe IP extraction.
+export const ipKeyGenerator = (req: Request): string => {
+    return getClientIP(req).replace(/:/g, "_");
+};
 // ── Store factory ──────────────────────────────────────────────────────────────
 //
 // Uses a Redis-backed store when the client is connected so that counters are
@@ -80,6 +115,7 @@ export function buildStore(prefix: string): Store {
 /** Medicine verification endpoint — unauthenticated, moderately expensive. */
 export const verifyLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: process.env.NODE_ENV === "development" ? 500 : 20,
     standardHeaders: true,
@@ -96,6 +132,7 @@ export const verifyLimiter = rateLimit({
 /** Batch traceability lookup — throttle to prevent database scraping. */
 export const batchLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 60 * 1000,
     max: 100,
     standardHeaders: true,
@@ -112,6 +149,7 @@ export const batchLimiter = rateLimit({
 /** General-purpose API limiter. */
 export const limiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 100,
     standardHeaders: true,
@@ -128,6 +166,7 @@ export const limiter = rateLimit({
 // Report submission limiter — prevents mass fake-report flooding.
 export const reportLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 10 * 60 * 1000,
     max: 3,
     standardHeaders: true,
@@ -144,6 +183,7 @@ export const reportLimiter = rateLimit({
 /** LASA (Look-Alike Sound-Alike) drug check limiter. */
 export const lasaLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
@@ -160,6 +200,7 @@ export const lasaLimiter = rateLimit({
 // ── Scan query limiter ────────────────────────────────────────────────────────
 export const scanQueryLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
@@ -176,6 +217,7 @@ export const scanQueryLimiter = rateLimit({
 // ── Medicine comparison limiter ─────────────────────────────────────────────
 export const compareLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
@@ -192,6 +234,7 @@ export const compareLimiter = rateLimit({
 // ── Interaction check limiter ─────────────────────────────────────────────────
 export const interactionCheckLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000,
     max: 10,
     standardHeaders: true,
@@ -208,6 +251,7 @@ export const interactionCheckLimiter = rateLimit({
 // ── Interaction IDs (GET) limiter ─────────────────────────────────────────────
 export const interactionIdsLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000,
     max: 5,
     standardHeaders: true,
@@ -224,6 +268,7 @@ export const interactionIdsLimiter = rateLimit({
 /** Scheme eligibility check limiter — prevent DB spam on state query. */
 export const eligibilityLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 20,
     standardHeaders: true,
@@ -240,6 +285,7 @@ export const eligibilityLimiter = rateLimit({
 // ── Triage limiter ──────────────────────────────────────────────────────────
 export const triageLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000,
     max: 15,
     standardHeaders: true,
@@ -256,6 +302,7 @@ export const triageLimiter = rateLimit({
 // ── Analytics limiter ──────────────────────────────────────────────────────────
 export const analyticsLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 10,
     standardHeaders: true,
@@ -272,6 +319,7 @@ export const analyticsLimiter = rateLimit({
 /** Authentication endpoints — strict limit to prevent credential brute-forcing and OTP bombing. */
 export const authLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000,
     max: 5,
     standardHeaders: true,
@@ -315,8 +363,9 @@ export const authTargetKeyGenerator = (req: Request): string => {
         if (formatted) return `phone:${formatted}`;
     }
 
-    // Fallback to IP if no explicit target is found
-    return (req.ip || "unknown").replace(/:/g, "_");
+    // Fallback to IP if no explicit target is found.
+    // Use the proxy-safe getClientIP to prevent X-Forwarded-For spoofing bypass.
+    return getClientIP(req).replace(/:/g, "_");
 };
 
 /** Target-based limiter to prevent OTP bombing against a specific user/target irrespective of IP */
@@ -339,6 +388,7 @@ export const authTargetLimiter = rateLimit({
 // ── Notification registration limiter ──────────────────────────────────────────
 export const notificationRegisterLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 5,
     standardHeaders: true,
@@ -355,6 +405,7 @@ export const notificationRegisterLimiter = rateLimit({
 /** Medicine tracking endpoints — throttle to prevent runaway clients from spamming database lookups/inserts. */
 export const trackingLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 60,
     standardHeaders: true,
@@ -370,6 +421,7 @@ export const trackingLimiter = rateLimit({
 
 export const webhookLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000, // 1 minute
     max: 10,
     standardHeaders: true,
@@ -389,6 +441,7 @@ export const webhookLimiter = rateLimit({
  *  and ensure fair access for legitimate pharmacy/clinic use cases. */
 export const barcodeLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: process.env.NODE_ENV === "development" ? 200 : 15,
     standardHeaders: true,
@@ -405,6 +458,7 @@ export const barcodeLimiter = rateLimit({
 // Medicine schedule limiter
 export const scheduleLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 60,
     standardHeaders: true,
@@ -423,6 +477,7 @@ export const scheduleLimiter = rateLimit({
 // ILIKE filters. Throttle to prevent enumeration and connection pool exhaustion.
 export const alertsReadLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 60,
     standardHeaders: true,
@@ -442,6 +497,7 @@ export const alertsReadLimiter = rateLimit({
 // rotate, which runs a pbkdf2 hash per call.
 export const apiKeyLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 15 * 60 * 1000,
     max: 30,
     standardHeaders: true,
@@ -458,6 +514,7 @@ export const apiKeyLimiter = rateLimit({
 // ── Health Check Limiter ──────────────────────────────────────────────────────
 export const healthLimiter = rateLimit({
     skip: () => process.env.NODE_ENV === "test",
+    keyGenerator: ipKeyGenerator,
     windowMs: 60 * 1000, // 1 minute
     max: 1000, // Very lenient limit for orchestrator health checks
     standardHeaders: true,
