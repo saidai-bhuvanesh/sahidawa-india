@@ -2,7 +2,18 @@ import logger from "../utils/logger";
 
 export const RESPONSE_TIMEOUT_MS = 15_000;
 export const MAX_RETRIES = 3;
-export const RETRY_DELAY_MS = 500;
+export const BASE_RETRY_DELAY_MS = 500;
+export const MAX_RETRY_DELAY_MS = 5000;
+
+/**
+ * Calculate exponential backoff delay with jitter.
+ * Formula: min(BASE_DELAY * 2^(attempt-1) + random_jitter, MAX_DELAY)
+ */
+function calculateBackoffDelay(attempt: number): number {
+    const exponentialDelay = BASE_RETRY_DELAY_MS * Math.pow(2, attempt - 1);
+    const jitter = Math.random() * BASE_RETRY_DELAY_MS; // Add jitter to prevent thundering herd
+    return Math.min(exponentialDelay + jitter, MAX_RETRY_DELAY_MS);
+}
 
 export async function fetchWithTimeout(
     input: RequestInfo | URL,
@@ -40,10 +51,11 @@ export async function fetchWithRetry(
                 logger.error(`Supabase fetch failed after ${retries} attempts: ${msg}`);
                 throw err;
             }
+            const delay = calculateBackoffDelay(attempt);
             logger.warn(
-                `Supabase fetch attempt ${attempt}/${retries} failed: ${msg}. Retrying in ${RETRY_DELAY_MS * attempt}ms...`
+                `Supabase fetch attempt ${attempt}/${retries} failed: ${msg}. Retrying in ${Math.round(delay)}ms...`
             );
-            await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
+            await new Promise((r) => setTimeout(r, delay));
         }
     }
     throw new Error("Unexpected retry loop exit");
